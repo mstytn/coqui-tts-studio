@@ -1,20 +1,39 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# COQUITTS.OS
 
-# Run and deploy your AI Studio app
+This application created using vibe coding with google.ai.studio.
 
-This contains everything you need to run your app locally.
+Basically it is a front end for coqui-ts docker. 
 
-View your app in AI Studio: https://ai.studio/apps/cd8fcbb8-fb54-4ae1-909d-8899a59b9c58
+## Backend installation
 
-## Run Locally
+Example command is below:
+
+```bash
+docker run -d --gpus all \                                      
+  -p 0.0.0.0:8024:8020 \
+  -v ~/xtts_sesleri:/app/example \
+  -e COQUI_TOS_AGREED=1 \
+  --name xtts-server \
+  daswer123/xtts-api-server:latest
+```
+
+- remove `--gpus` flag for cpu,
+- use `-p 8020:8020` for port forwarding if you will use loopback address
+- or use your own network configuration for docker images.
+- `~/xtts_sesleri` is a local folder for storing sample voices (the voices you want to clone), map it accordingly
+- use desired name.
+
+## Frontend Installation:
 
 **Prerequisites:**  Node.js
-
-
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+2. Run the app:
    `npm run dev`
+3. Change the api address according to your needs in `App.tsx` file
+
+## What it does:
+
+Simple interface to create audio from a text part by part **with an audio editor.** You can crop the chunks, remove the chunks or delete the chunks. Wen all done, you can export chunks separately or concatenated.
+
+It is simple yet powerful for me.
