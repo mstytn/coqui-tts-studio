@@ -13,8 +13,9 @@ import {
   Scissors, 
   Combine,
   Loader2,
-  Plus,
-  FileText
+  RefreshCw,
+  FileText,
+  Copy
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import WaveSurfer from 'wavesurfer.js';
@@ -246,9 +247,10 @@ export default function App() {
         if (voicesRes.ok) {
           const voiceData = await voicesRes.json();
           console.log('Voices response:', voiceData);
-          const normalizedVoices = Array.isArray(voiceData) 
+          const rawVoices = Array.isArray(voiceData) 
             ? voiceData 
             : (voiceData.speakers || voiceData.voices || []);
+          const normalizedVoices = [...rawVoices].sort((a, b) => a.localeCompare(b));
           setVoices(normalizedVoices);
           if (normalizedVoices.length > 0) setSelectedVoice(prev => prev || normalizedVoices[0]);
         }
@@ -372,6 +374,25 @@ export default function App() {
     setGenerations(prev => prev.map(g => g.id === id ? { ...g, startTime: start, endTime: end } : g));
   };
 
+  const handleDuplicate = (id: string) => {
+    setGenerations(prev => {
+      const target = prev.find(g => g.id === id);
+      if (!target) return prev;
+      
+      const newGen: Generation = {
+        ...target,
+        id: uuidv4(),
+        timestamp: Date.now()
+      };
+      
+      // Insert after the target
+      const index = prev.findIndex(g => g.id === id);
+      const newGenerations = [...prev];
+      newGenerations.splice(index + 1, 0, newGen);
+      return newGenerations;
+    });
+  };
+
   const handleExportAll = async () => {
     const activeGenerations = generations.filter(g => g.enabled);
     if (activeGenerations.length === 0) return;
@@ -421,7 +442,7 @@ export default function App() {
       <header className="h-16 border-b border-base-750 flex items-center justify-between px-6 bg-base-900 shrink-0">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 bg-accent-600 rounded-sm flex items-center justify-center font-bold text-white">C</div>
-          <h1 className="text-lg font-semibold tracking-tight uppercase">Coqui <span className="text-accent-500 font-mono">TTS.OS</span></h1>
+          <h1 className="text-lg font-semibold tracking-tight uppercase">COQUITTS</h1>
         </div>
           <div className="flex items-center gap-6">
             {connectionError ? (
@@ -467,7 +488,7 @@ export default function App() {
             <label className="text-[11px] font-bold uppercase text-neutral-500 mb-3 block tracking-wider">Voice Selection</label>
             <div className="space-y-4">
               <div>
-                <span className="text-[10px] text-neutral-600 uppercase mb-1 block font-bold">Speaker Model</span>
+                <span className="text-[10px] text-neutral-600 uppercase mb-1 block font-bold">Voice sample</span>
                 <select 
                   value={selectedVoice}
                   onChange={(e) => setSelectedVoice(e.target.value)}
@@ -478,7 +499,7 @@ export default function App() {
                 </select>
               </div>
               <div>
-                <span className="text-[10px] text-neutral-600 uppercase mb-1 block font-bold">Language Code</span>
+                <span className="text-[10px] text-neutral-600 uppercase mb-1 block font-bold">Language</span>
                 <select 
                   value={selectedLang}
                   onChange={(e) => setSelectedLang(e.target.value)}
@@ -486,7 +507,6 @@ export default function App() {
                 >
                   {Object.keys(languages).length === 0 && <option>Loading...</option>}
                   {Object.entries(languages).map(([name, code]) => {
-                    // Safety check: if code is an object, don't try to render it
                     if (typeof code !== 'string') return null;
                     return (
                       <option key={code} value={code}>{code}</option>
@@ -526,22 +546,6 @@ export default function App() {
                 );
               })}
             </div>
-            
-            <div className="pt-4 border-t border-base-750/50 flex items-center justify-between">
-              <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-widest">Text Splitting</span>
-              <button 
-                onClick={() => handleUpdateSettings({ ...settings, enable_text_splitting: !settings.enable_text_splitting })}
-                className={cn(
-                  "w-10 h-5 rounded-full relative transition-colors duration-200",
-                  settings.enable_text_splitting ? "bg-accent-600" : "bg-base-750"
-                )}
-              >
-                <div className={cn(
-                  "absolute top-1 w-3 h-3 bg-white rounded-full transition-all duration-200",
-                  settings.enable_text_splitting ? "right-1" : "left-1"
-                )} />
-              </button>
-            </div>
           </section>
 
           <section className="flex-1 flex flex-col min-h-0">
@@ -551,7 +555,7 @@ export default function App() {
               value={projectName}
               onChange={(e) => setProjectName(e.target.value)}
               className="w-full bg-base-800 border border-base-750 p-3 text-sm rounded outline-none focus:border-accent-500 text-white transition-colors mb-4"
-              placeholder="Project Name"
+              placeholder="Session Title"
             />
             
             <label className="text-[11px] font-bold uppercase text-neutral-500 mb-3 block tracking-wider flex items-center gap-2">
@@ -561,21 +565,21 @@ export default function App() {
             <textarea 
               value={scratchpad}
               onChange={(e) => setScratchpad(e.target.value)}
-              className="flex-1 w-full bg-base-850 border border-base-750 p-3 text-xs rounded outline-none focus:border-accent-500 resize-none text-neutral-400 font-sans leading-relaxed transition-colors"
-              placeholder="Paste text here for reference..."
+              className="flex-1 w-full bg-base-800 border border-base-750 p-3 text-xs rounded outline-none focus:border-accent-500 resize-none text-neutral-400 font-sans leading-relaxed transition-colors"
+              placeholder="Reflections and notes..."
             />
           </section>
         </aside>
         <main className="flex-1 flex flex-col overflow-hidden relative">
-          <section className="p-6 border-b border-base-750 bg-[#0E0E10] shrink-0">
-            <label className="text-[11px] font-bold uppercase text-neutral-500 mb-3 block tracking-wider">Input Content</label>
+          <section className="p-6 border-b border-base-750 bg-base-900 shrink-0">
+            <label className="text-[11px] font-bold uppercase text-neutral-500 mb-3 block tracking-wider">Content</label>
             <div className="space-y-4">
               <textarea 
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 onKeyDown={handleKeyDown}
                 className="w-full h-[140px] bg-base-800 border border-base-750 p-4 text-sm rounded outline-none focus:border-accent-500 resize-none text-gray-300 font-sans leading-relaxed transition-colors shadow-inner"
-                placeholder="Enter text to synthesize... (Ctrl+Enter to generate)"
+                placeholder="Compose your script here..."
               />
               <button 
                 onClick={handleGenerate}
@@ -583,14 +587,14 @@ export default function App() {
                 className="w-full bg-accent-600 hover:bg-accent-700 disabled:opacity-50 disabled:hover:bg-accent-600 py-4 rounded font-bold uppercase tracking-[0.2em] text-sm transition-all border-b-4 border-accent-900 active:border-b-0 active:translate-y-1 flex items-center justify-center gap-3 group"
               >
                 {isGenerating ? <Loader2 size={18} className="animate-spin" /> : <Mic size={18} className="group-hover:scale-110 transition-transform" />}
-                Generate Audio
+                Generate
               </button>
             </div>
           </section>
 
-          <section className="flex-1 flex flex-col bg-[#070708] overflow-hidden">
+          <section className="flex-1 flex flex-col bg-base-950 overflow-hidden">
             <div className="p-4 border-b border-base-750 bg-base-900 flex justify-between items-center shrink-0">
-              <label className="text-[11px] font-bold uppercase text-neutral-500 tracking-wider">Audio Queue ({generations.length})</label>
+              <label className="text-[11px] font-bold uppercase text-neutral-500 tracking-wider">Session Repertoire ({generations.length})</label>
               <div className="flex gap-4 text-[10px] font-mono font-bold">
                 <span className="text-green-500">● ENGINE READY</span>
                 <span className="text-neutral-600">AUD_BUFFER: STABLE</span>
@@ -616,6 +620,7 @@ export default function App() {
                         order={index + 1}
                         onToggle={() => handleToggleEnable(gen.id)}
                         onDelete={() => handleDelete(gen.id)}
+                        onDuplicate={() => handleDuplicate(gen.id)}
                         onTrim={(start, end) => handleUpdateTrim(gen.id, start, end)}
                       />
                     );
@@ -638,7 +643,7 @@ export default function App() {
       <footer className="h-24 bg-base-900 border-t border-base-750 flex items-center justify-between px-6 shrink-0 z-20 gap-8">
         <div className="flex items-center gap-8 shrink-0">
           <div className="flex flex-col">
-            <span className="text-[10px] uppercase tracking-widest text-neutral-600 font-bold">Total Duration</span>
+            <span className="text-[10px] uppercase tracking-widest text-neutral-600 font-bold">Duration</span>
             <span className="text-xl font-mono text-accent-500 font-bold leading-none">
               {generations
                 .filter(g => g.enabled)
@@ -647,7 +652,7 @@ export default function App() {
             </span>
           </div>
           <div className="hidden lg:flex flex-col">
-            <span className="text-[10px] uppercase tracking-widest text-neutral-600 font-bold">Enabled Segments</span>
+            <span className="text-[10px] uppercase tracking-widest text-neutral-600 font-bold">Segments</span>
             <span className="text-lg font-mono text-neutral-400 font-bold leading-none">
               {generations.filter(g => g.enabled).length}/{generations.length}
             </span>
@@ -655,26 +660,26 @@ export default function App() {
         </div>
 
         <div className={cn(
-          "flex-1 flex items-center gap-4 bg-[#0A0A0C] border border-base-750 p-2 pl-4 rounded transition-all",
-          isPreviewStale ? "border-yellow-500/30" : "border-base-750"
+          "flex-1 flex items-center gap-4 bg-base-800 border border-base-750 p-2 pl-4 rounded transition-all",
+          isPreviewStale ? "border-accent-500/30" : "border-base-750"
         )}>
           <div className="flex items-center gap-3">
-            <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest rotate-180 [writing-mode:vertical-lr]">PREVIEW</span>
+            <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest rotate-180 [writing-mode:vertical-lr]">MASTER</span>
             {isPreviewStale ? (
               <button 
                 onClick={handleRefreshPreview}
                 disabled={isConcatenating || generations.length === 0}
-                className="w-10 h-10 rounded-full bg-yellow-600/10 text-yellow-500 flex items-center justify-center hover:bg-yellow-600/20 active:scale-95 transition-all border border-yellow-500/20 shadow-lg shadow-yellow-900/10"
+                className="w-10 h-10 rounded-full bg-accent-600/10 text-accent-500 flex items-center justify-center hover:bg-accent-600/20 active:scale-95 transition-all border border-accent-500/20 shadow-lg"
                 title="Refresh Preview"
               >
-                {isConcatenating ? <Loader2 size={24} className="animate-spin" /> : <Plus size={24} />}
+                {isConcatenating ? <Loader2 size={24} className="animate-spin" /> : <RefreshCw size={24} />}
               </button>
             ) : (
               <button 
                 onClick={() => isPreviewPlaying ? globalPreviewWaveSurfer.current?.pause() : globalPreviewWaveSurfer.current?.play()}
-                className="w-10 h-10 rounded-full bg-accent-600 text-white flex items-center justify-center hover:bg-accent-500 active:scale-95 transition-all shadow-lg shadow-accent-900/20"
+                className="w-10 h-10 rounded-full bg-accent-600 text-white flex items-center justify-center hover:bg-accent-500 active:scale-95 transition-all shadow-lg"
               >
-                {isPreviewPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" />}
+                {isPreviewPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" className="ml-1" />}
               </button>
             )}
           </div>
@@ -683,21 +688,16 @@ export default function App() {
             <div ref={globalPreviewContainerRef} className="w-full h-full" />
             {isPreviewStale && generations.length > 0 && (
               <div className="absolute inset-0 bg-base-950/60 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
-                <span className="text-[9px] font-bold text-yellow-500 uppercase tracking-widest opacity-80">Sequence Changed - Refresh Required</span>
-              </div>
-            )}
-            {generations.length === 0 && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <span className="text-[9px] font-bold text-neutral-700 uppercase tracking-widest">Queue Empty</span>
+                <span className="text-[9px] font-bold text-accent-500 uppercase tracking-widest opacity-80">Composition Updated</span>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-1 border-l border-base-800 pl-3">
+          <div className="flex items-center gap-1 border-l border-base-750 pl-3">
             <button 
               onClick={handleDownloadPreview}
               disabled={!previewUrl || isPreviewStale}
-              className="p-2.5 text-neutral-500 hover:text-white disabled:opacity-20 transition-colors"
+              className="p-2.5 text-neutral-500 hover:text-accent-500 transition-colors"
               title="Download Master (.wav)"
             >
               <Download size={20} />
@@ -709,9 +709,9 @@ export default function App() {
           <button 
             onClick={handleExportAll}
             disabled={generations.length === 0}
-            className="px-6 py-3 rounded bg-base-800 border border-base-750 text-[11px] font-bold uppercase tracking-[0.2em] hover:bg-base-750 text-neutral-400 hover:text-white transition-all active:scale-95 flex items-center gap-2"
+            className="px-6 py-3 rounded bg-base-800 border border-base-750 text-[11px] font-bold uppercase tracking-widest hover:bg-base-750 text-neutral-400 hover:text-accent-500 transition-all active:scale-95"
           >
-            Export All (.zip)
+            Export Archive
           </button>
         </div>
       </footer>
@@ -726,6 +726,7 @@ interface TTSItemProps {
   order: number;
   onToggle: () => void;
   onDelete: () => void;
+  onDuplicate: () => void;
   onTrim: (start: number, end: number) => void;
 }
 
@@ -735,6 +736,7 @@ function TTSItem({
   order,
   onToggle, 
   onDelete, 
+  onDuplicate,
   onTrim,
 }: TTSItemProps) {
   const {
@@ -762,13 +764,13 @@ function TTSItem({
 
     wavesurfer.current = WaveSurfer.create({
       container: containerRef.current,
-      waveColor: '#94a3b8', // Brighter slate color
-      progressColor: '#818cf8', // Indigo light
+      waveColor: '#94a3b8',
+      progressColor: '#e11d48',
       cursorColor: '#ffffff',
-      cursorWidth: 2,
+      cursorWidth: 1,
       barWidth: 2,
       barGap: 3,
-      barRadius: 4,
+      barRadius: 2,
       height: 56,
       normalize: true,
     });
@@ -844,13 +846,13 @@ function TTSItem({
       className={cn(
         "bg-base-900 border border-base-750 p-4 rounded flex items-center gap-5 transition-all group",
         !gen.enabled && "opacity-40 grayscale",
-        isDragging && "border-accent-500 shadow-2xl"
+        isDragging && "border-accent-500 shadow-2xl bg-base-800"
       )}
     >
       <div 
         {...attributes} 
         {...listeners} 
-        className="cursor-grab active:cursor-grabbing p-1 -ml-1 text-neutral-700 hover:text-neutral-500 transition-colors"
+        className="cursor-grab active:cursor-grabbing p-1 -ml-1 text-neutral-500 hover:text-accent-500 transition-colors"
       >
         <GripVertical size={20} />
       </div>
@@ -858,16 +860,16 @@ function TTSItem({
       <div className="flex flex-col items-center gap-1 shrink-0">
         <button 
           onClick={handlePlayPause}
-          className="w-10 h-10 bg-base-750 rounded-full flex items-center justify-center cursor-pointer hover:bg-base-700 transition-colors text-white shadow-lg active:scale-90"
+          className="w-10 h-10 bg-base-800 text-accent-500 rounded-full flex items-center justify-center cursor-pointer hover:bg-base-750 transition-all shadow-lg active:scale-90 border border-base-750"
         >
-          {isPlaying ? <Pause size={16} fill="white" /> : <Play size={16} fill="white" className="ml-1" />}
+          {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" className="ml-1" />}
         </button>
-        <span className="text-[9px] font-mono text-neutral-600 font-black">{order.toString().padStart(2, '0')}</span>
+        <span className="text-[9px] font-mono text-neutral-500 font-black">{order.toString().padStart(2, '0')}</span>
       </div>
 
       <div className="flex-1 min-w-0">
         <div className="flex justify-between items-center mb-2">
-          <span className="text-xs font-semibold text-neutral-400 truncate max-w-[200px] md:max-w-md">"{gen.text}"</span>
+          <span className="text-sm font-semibold text-neutral-400 truncate max-w-[200px] md:max-w-md">"{gen.text}"</span>
           <div className="flex items-center gap-4 shrink-0 px-2">
             <span className="text-[10px] font-mono text-accent-500 font-bold">
               {Math.floor(gen.endTime / 60).toString().padStart(2, '0')}:
@@ -877,7 +879,7 @@ function TTSItem({
               type="checkbox" 
               checked={gen.enabled} 
               onChange={onToggle}
-              className="w-4 h-4 rounded-sm border-base-750 bg-base-800 text-accent-600 focus:ring-accent-500"
+              className="w-4 h-4 rounded-sm border-base-750 bg-base-800 text-accent-600 focus:ring-accent-500 cursor-pointer"
             />
           </div>
         </div>
@@ -888,12 +890,12 @@ function TTSItem({
         
         <div className="flex items-center gap-3 mt-2">
           <div className="flex gap-2">
-            <span className="text-[9px] font-black text-neutral-600 bg-base-800 px-2 py-0.5 rounded uppercase tracking-widest">{gen.speaker}</span>
-            <span className="text-[9px] font-black text-neutral-600 bg-base-800 px-2 py-0.5 rounded uppercase tracking-widest">{gen.language}</span>
+            <span className="text-[9px] font-bold text-neutral-500 bg-base-800 px-2 py-0.5 rounded uppercase tracking-widest border border-base-750">{gen.speaker}</span>
+            <span className="text-[9px] font-bold text-neutral-500 bg-base-800 px-2 py-0.5 rounded uppercase tracking-widest border border-base-750">{gen.language}</span>
           </div>
           <div className="h-3 w-px bg-base-750" />
-          <div className="flex items-center gap-1.5 text-neutral-600">
-            <Scissors size={10} />
+          <div className="flex items-center gap-1.5 text-neutral-500">
+            <Scissors size={10} className="text-accent-500/40" />
             <span className="text-[9px] font-mono font-bold">{(gen.endTime - gen.startTime).toFixed(2)}s</span>
           </div>
         </div>
@@ -902,14 +904,21 @@ function TTSItem({
       <div className="flex flex-col gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
         <button 
           onClick={handleDownload}
-          className="p-2 hover:bg-base-750 rounded text-neutral-600 hover:text-white transition-colors"
+          className="p-2 hover:bg-base-750 rounded text-neutral-500 hover:text-accent-500 transition-colors"
           title="Download"
         >
           <Download size={16} />
         </button>
         <button 
+          onClick={onDuplicate}
+          className="p-2 hover:bg-base-750 rounded text-neutral-500 hover:text-accent-500 transition-colors"
+          title="Duplicate"
+        >
+          <Copy size={16} />
+        </button>
+        <button 
           onClick={onDelete}
-          className="p-2 hover:bg-base-750 rounded text-neutral-600 hover:text-red-400 transition-colors"
+          className="p-2 hover:bg-base-750 rounded text-neutral-500 hover:text-red-400 transition-colors"
           title="Delete"
         >
           <Trash2 size={16} />

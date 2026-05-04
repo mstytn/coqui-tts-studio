@@ -10,9 +10,9 @@
   --color-base-800: #1A1A1E;
   --color-base-750: #2A2A2E;
   --color-base-700: #3A3A3E;
-  --color-accent-500: #6366f1;
-  --color-accent-600: #4f46e5;
-  --color-accent-900: #312e81;
+  --color-accent-500: #f43f5e;
+  --color-accent-600: #e11d48;
+  --color-accent-900: #881337;
 }
 
 @layer base {
@@ -31,7 +31,7 @@
 ::-webkit-scrollbar-thumb {
   @apply bg-base-750 rounded-full;
 }
-::-webkit-scrollbar-thumb:hover {
+::-webkit-scrollbar-thumb active {
   @apply bg-base-700;
 }
 
