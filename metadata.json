@@ -1,5 +1,5 @@
 {
-  "name": "Coqui TTS Studio",
+  "name": "Audio Studio",
   "description": "A powerful frontend for generating and managing voiceovers using Coqui TTS, featuring waveform previews, audio trimming, and concatenation.",
   "requestFramePermissions": [],
   "majorCapabilities": []

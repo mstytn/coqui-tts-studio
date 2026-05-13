@@ -10,9 +10,9 @@
   --color-base-800: #1A1A1E;
   --color-base-750: #2A2A2E;
   --color-base-700: #3A3A3E;
-  --color-accent-500: #f43f5e;
-  --color-accent-600: #e11d48;
-  --color-accent-900: #881337;
+  --color-accent-500: #84cc16;
+  --color-accent-600: #65a30d;
+  --color-accent-900: #365314;
 }
 
 @layer base {

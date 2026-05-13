@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import JSZip from 'jszip';
 import { 
   Play, 
   Pause, 
@@ -41,8 +42,6 @@ import { CSS } from '@dnd-kit/utilities';
 import { cn } from './lib/utils';
 import { TTSSettings, Generation } from './types';
 
-const BASE_URL = 'http://192.168.1.108:8024';
-
 const DEFAULT_SETTINGS: TTSSettings = {
   temperature: 0.75,
   length_penalty: 1,
@@ -54,6 +53,7 @@ const DEFAULT_SETTINGS: TTSSettings = {
 };
 
 export default function App() {
+  const [backendUrl, setBackendUrl] = useState(() => localStorage.getItem('backend_url') || 'http://192.168.1.108:8024');
   const [voices, setVoices] = useState<string[]>([]);
   const [languages, setLanguages] = useState<Record<string, string>>({});
   const [settings, setSettings] = useState<TTSSettings>(() => {
@@ -88,6 +88,10 @@ export default function App() {
   );
 
   // Persistence effects
+  useEffect(() => {
+    localStorage.setItem('backend_url', backendUrl);
+  }, [backendUrl]);
+
   useEffect(() => {
     localStorage.setItem('selected_voice', selectedVoice);
   }, [selectedVoice]);
@@ -129,47 +133,36 @@ export default function App() {
 
     setIsConcatenating(true);
     try {
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const buffers: AudioBuffer[] = [];
+      // Use OfflineAudioContext for faster and more RAM-efficient rendering
+      const sampleRate = 44100;
+      const totalDuration = activeGenerations.reduce((acc, g) => acc + (g.endTime - g.startTime), 0);
+      
+      const offlineCtx = new OfflineAudioContext(
+        2, 
+        Math.max(1, Math.ceil(totalDuration * sampleRate)), 
+        sampleRate
+      );
 
+      let currentTimeOffset = 0;
+
+      // Decode and schedule buffers
       for (const gen of activeGenerations) {
         const resp = await fetch(gen.blobUrl);
         const arrayBuffer = await resp.arrayBuffer();
-        const fullBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+        const fullBuffer = await offlineCtx.decodeAudioData(arrayBuffer);
         
-        const startSample = Math.floor(gen.startTime * fullBuffer.sampleRate);
-        const endSample = Math.floor(Math.min(gen.endTime, fullBuffer.duration) * fullBuffer.sampleRate);
-        const frameCount = endSample - startSample;
+        const source = offlineCtx.createBufferSource();
+        source.buffer = fullBuffer;
+        source.connect(offlineCtx.destination);
         
-        if (frameCount > 0) {
-          const trimmedBuffer = audioCtx.createBuffer(
-            fullBuffer.numberOfChannels,
-            frameCount,
-            fullBuffer.sampleRate
-          );
-          for (let i = 0; i < fullBuffer.numberOfChannels; i++) {
-            trimmedBuffer.getChannelData(i).set(fullBuffer.getChannelData(i).subarray(startSample, endSample));
-          }
-          buffers.push(trimmedBuffer);
-        }
+        // Schedule play from startTime for (endTime - startTime) duration
+        source.start(currentTimeOffset, gen.startTime, gen.endTime - gen.startTime);
+        currentTimeOffset += (gen.endTime - gen.startTime);
       }
 
-      const totalLength = buffers.reduce((acc, b) => acc + b.length, 0);
-      const outputBuffer = audioCtx.createBuffer(
-        buffers[0].numberOfChannels,
-        totalLength,
-        buffers[0].sampleRate
-      );
-
-      let offset = 0;
-      for (const b of buffers) {
-        for (let channel = 0; channel < b.numberOfChannels; channel++) {
-          outputBuffer.getChannelData(channel).set(b.getChannelData(channel), offset);
-        }
-        offset += b.length;
-      }
-
-      const wavBlob = await bufferToWav(outputBuffer);
+      const renderedBuffer = await offlineCtx.startRendering();
+      const wavBlob = await bufferToWav(renderedBuffer);
+      
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       const url = URL.createObjectURL(wavBlob);
       setPreviewUrl(url);
@@ -183,7 +176,7 @@ export default function App() {
       }, 100);
     } catch (err) {
       console.error('Concatenation error:', err);
-      alert('Failed to refresh preview');
+      alert('Failed to refresh preview. If you have many segments, try clearing some or exporting individually.');
     } finally {
       setIsConcatenating(false);
     }
@@ -235,14 +228,14 @@ export default function App() {
   useEffect(() => {
     async function fetchData() {
       setConnectionError(null);
-      console.log('Attempting to fetch data from:', BASE_URL);
+      console.log('Attempting to fetch data from:', backendUrl);
       try {
         const [voicesRes, langRes] = await Promise.all([
-          fetch(`${BASE_URL}/speakers_list`).catch(e => { throw new Error(`Speakers list unreachable: ${e.message}`) }),
-          fetch(`${BASE_URL}/languages`).catch(e => { throw new Error(`Languages endpoint unreachable: ${e.message}`) })
+          fetch(`${backendUrl}/speakers_list`).catch(e => { throw new Error(`Speakers list unreachable: ${e.message}`) }),
+          fetch(`${backendUrl}/languages`).catch(e => { throw new Error(`Languages endpoint unreachable: ${e.message}`) })
         ]);
 
-        const settingsRes = await fetch(`${BASE_URL}/get_tts_settings`).catch(() => null);
+        const settingsRes = await fetch(`${backendUrl}/get_tts_settings`).catch(() => null);
 
         if (voicesRes.ok) {
           const voiceData = await voicesRes.json();
@@ -278,30 +271,21 @@ export default function App() {
   }, []);
 
   const handleGenerate = async () => {
-    console.log('Handle Generate triggered. State:', { inputText, selectedVoice, selectedLang });
-    if (!inputText) {
-      alert('Please enter some text');
-      return;
-    }
-    if (!selectedVoice) {
-      alert('No voice speaker selected');
-      return;
-    }
-    if (!selectedLang) {
-      alert('No language selected');
-      return;
-    }
+    await performGeneration(inputText, selectedVoice, selectedLang);
+  };
 
+  const performGeneration = async (text: string, speaker: string, language: string, insertAfterId?: string) => {
+    console.log('Generating TTS:', { text, speaker, language, insertAfterId });
+    
     setIsGenerating(true);
     try {
       const payload = {
-        text: inputText,
-        speaker_wav: selectedVoice,
-        language: selectedLang
+        text: text,
+        speaker_wav: speaker,
+        language: language
       };
-      console.log('Sending TTS request to:', `${BASE_URL}/tts_to_audio/`, 'with payload:', payload);
 
-      const response = await fetch(`${BASE_URL}/tts_to_audio/`, {
+      const response = await fetch(`${backendUrl}/tts_to_audio/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -313,34 +297,45 @@ export default function App() {
       }
 
       const blob = await response.blob();
-      console.log('Received audio blob:', blob.size, 'bytes');
       const url = URL.createObjectURL(blob);
       
-      // Get duration
       const audio = new Audio(url);
-      audio.onloadedmetadata = () => {
-        const newGen: Generation = {
-          id: uuidv4(),
-          text: inputText,
-          speaker: selectedVoice,
-          language: selectedLang,
-          blobUrl: url,
-          duration: audio.duration,
-          startTime: 0,
-          endTime: audio.duration,
-          enabled: true,
-          timestamp: Date.now()
+      return new Promise<void>((resolve) => {
+        audio.onloadedmetadata = () => {
+          const newGen: Generation = {
+            id: uuidv4(),
+            text: text,
+            speaker: speaker,
+            language: language,
+            blobUrl: url,
+            duration: audio.duration,
+            startTime: 0,
+            endTime: audio.duration,
+            enabled: true,
+            timestamp: Date.now()
+          };
+
+          setGenerations(prev => {
+            if (insertAfterId) {
+              const index = prev.findIndex(g => g.id === insertAfterId);
+              const next = [...prev];
+              next.splice(index + 1, 0, newGen);
+              return next;
+            }
+            return [...prev, newGen];
+          });
+          setIsGenerating(false);
+          resolve();
         };
-        setGenerations(prev => [...prev, newGen]);
-        setIsGenerating(false);
-      };
-      audio.onerror = () => {
-        setIsGenerating(false);
-        alert('Failed to load generated audio');
-      };
+        audio.onerror = () => {
+          setIsGenerating(false);
+          alert('Failed to load generated audio');
+          resolve();
+        };
+      });
     } catch (err) {
       console.error('Generation error:', err);
-      alert('Failed to generate audio. Ensure the backend at ' + BASE_URL + ' is accessible.');
+      alert('Failed to generate audio. Ensure the backend at ' + backendUrl + ' is accessible.');
       setIsGenerating(false);
     }
   };
@@ -348,7 +343,7 @@ export default function App() {
   const handleUpdateSettings = async (newSettings: TTSSettings) => {
     setSettings(newSettings);
     try {
-      await fetch(`${BASE_URL}/set_tts_settings`, {
+      await fetch(`${backendUrl}/set_tts_settings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newSettings)
@@ -393,19 +388,64 @@ export default function App() {
     });
   };
 
+  const handleRegenerateDuplicate = (id: string) => {
+    const target = generations.find(g => g.id === id);
+    if (!target) return;
+    performGeneration(target.text, target.speaker, target.language, id);
+  };
+
   const handleExportAll = async () => {
     const activeGenerations = generations.filter(g => g.enabled);
     if (activeGenerations.length === 0) return;
 
+    const zip = new JSZip();
+    const folderName = projectName.replace(/[^a-z0-9]/gi, '_').toLowerCase();
+    const folder = zip.folder(folderName);
+    
+    if (!folder) return;
+
+    // Helper for timecode formatting (HH:MM:SS:FF at 24fps)
+    const formatTimecode = (seconds: number) => {
+      const h = Math.floor(seconds / 3600);
+      const m = Math.floor((seconds % 3600) / 60);
+      const s = Math.floor(seconds % 60);
+      const f = Math.floor((seconds % 1) * 24);
+      return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${f.toString().padStart(2, '0')}`;
+    };
+
+    let edlContent = `TITLE: ${projectName}\nFCM: NON-DROP FRAME\n\n`;
+    let recordIn = 0;
+
     for (let i = 0; i < activeGenerations.length; i++) {
       const gen = activeGenerations[i];
-      const link = document.createElement('a');
-      link.href = gen.blobUrl;
-      link.download = `${projectName}_${(i + 1).toString().padStart(2, '0')}.wav`;
-      link.click();
-      // Small delay to prevent browser download restrictions
-      await new Promise(resolve => setTimeout(resolve, 300));
+      const fileName = `segment_${(i + 1).toString().padStart(3, '0')}.wav`;
+      
+      // Fetch the blob and add to zip
+      const response = await fetch(gen.blobUrl);
+      const blob = await response.blob();
+      folder.file(fileName, blob);
+
+      // Add to EDL
+      const duration = gen.endTime - gen.startTime;
+      const srcIn = formatTimecode(gen.startTime);
+      const srcOut = formatTimecode(gen.endTime);
+      const recIn = formatTimecode(recordIn);
+      const recOut = formatTimecode(recordIn + duration);
+
+      edlContent += `${(i + 1).toString().padStart(3, '0')}  AX       A     C        ${srcIn} ${srcOut} ${recIn} ${recOut}\n`;
+      edlContent += `* FROM CLIP NAME: ${fileName}\n`;
+      edlContent += `* SOURCE TEXT: ${gen.text.substring(0, 100)}${gen.text.length > 100 ? '...' : ''}\n\n`;
+
+      recordIn += duration;
     }
+
+    folder.file(`${folderName}.edl`, edlContent);
+
+    const content = await zip.generateAsync({ type: 'blob' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(content);
+    link.download = `${folderName}_archive.zip`;
+    link.click();
   };
 
   const handleDownloadPreview = () => {
@@ -441,8 +481,8 @@ export default function App() {
       {/* Header Navigation */}
       <header className="h-16 border-b border-base-750 flex items-center justify-between px-6 bg-base-900 shrink-0">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 bg-accent-600 rounded-sm flex items-center justify-center font-bold text-white">C</div>
-          <h1 className="text-lg font-semibold tracking-tight uppercase">COQUITTS</h1>
+          <div className="w-8 h-8 bg-accent-600 rounded-sm flex items-center justify-center font-bold text-white">A</div>
+          <h1 className="text-lg font-semibold tracking-tight uppercase">Audio Studio</h1>
         </div>
           <div className="flex items-center gap-6">
             {connectionError ? (
@@ -477,13 +517,36 @@ export default function App() {
             </div>
             <span className="text-[10px] font-mono text-accent-500 font-bold">{Math.round(globalVolume * 100)}%</span>
           </div>
-          <div className="text-xs text-neutral-500 font-mono whitespace-nowrap">v2.1.0 | {BASE_URL.replace('http://', '')}</div>
+          <div className="text-xs text-neutral-500 font-mono whitespace-nowrap">v3.0.0 | {backendUrl.replace('http://', '').replace('https://', '')}</div>
         </div>
       </header>
 
       <div className="flex-1 flex overflow-hidden">
         {/* Sidebar: Controls & Settings */}
         <aside className="w-full md:w-[360px] border-r border-base-750 bg-base-900 flex flex-col p-6 gap-6 overflow-y-auto">
+          <section>
+            <label className="text-[11px] font-bold uppercase text-neutral-500 mb-3 block tracking-wider">Network Configuration</label>
+            <div className="space-y-2">
+              <span className="text-[10px] text-neutral-600 uppercase block font-bold">Backend URL</span>
+              <div className="flex gap-2">
+                <input 
+                  type="text"
+                  value={backendUrl}
+                  onChange={(e) => setBackendUrl(e.target.value)}
+                  className="flex-1 bg-base-800 border border-base-750 p-2 text-xs rounded outline-none focus:border-accent-500 text-white transition-colors"
+                  placeholder="http://address:port"
+                />
+                <button 
+                  onClick={() => window.location.reload()}
+                  className="p-2 bg-base-800 border border-base-750 rounded text-neutral-500 hover:text-accent-500 transition-colors"
+                  title="Reconnect"
+                >
+                  <RefreshCw size={14} />
+                </button>
+              </div>
+            </div>
+          </section>
+
           <section>
             <label className="text-[11px] font-bold uppercase text-neutral-500 mb-3 block tracking-wider">Voice Selection</label>
             <div className="space-y-4">
@@ -621,6 +684,7 @@ export default function App() {
                         onToggle={() => handleToggleEnable(gen.id)}
                         onDelete={() => handleDelete(gen.id)}
                         onDuplicate={() => handleDuplicate(gen.id)}
+                        onRegenerateDuplicate={() => handleRegenerateDuplicate(gen.id)}
                         onTrim={(start, end) => handleUpdateTrim(gen.id, start, end)}
                       />
                     );
@@ -727,6 +791,7 @@ interface TTSItemProps {
   onToggle: () => void;
   onDelete: () => void;
   onDuplicate: () => void;
+  onRegenerateDuplicate: () => void;
   onTrim: (start: number, end: number) => void;
 }
 
@@ -737,6 +802,7 @@ function TTSItem({
   onToggle, 
   onDelete, 
   onDuplicate,
+  onRegenerateDuplicate,
   onTrim,
 }: TTSItemProps) {
   const {
@@ -915,6 +981,13 @@ function TTSItem({
           title="Duplicate"
         >
           <Copy size={16} />
+        </button>
+        <button 
+          onClick={onRegenerateDuplicate}
+          className="p-2 hover:bg-base-750 rounded text-neutral-500 hover:text-accent-500 transition-colors"
+          title="Duplicate & Regenerate"
+        >
+          <RefreshCw size={14} />
         </button>
         <button 
           onClick={onDelete}
